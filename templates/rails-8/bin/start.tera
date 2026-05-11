@@ -1,0 +1,34 @@
+#!/bin/bash
+set -e
+
+export RAILS_ENV="${RAILS_ENV:-production}"
+export RAILS_SERVE_STATIC_FILES=1
+
+echo "-----> Ensuring persistent storage..."
+mkdir -p /data/storage
+
+echo "-----> Preparing database..."
+./bin/rails db:prepare
+
+echo "-----> Starting Solid Queue worker (pid $$)..."
+./bin/jobs &
+SQ_PID=$!
+
+echo "-----> Starting Puma on port ${PORT:-5000}..."
+bundle exec puma -p "${PORT:-5000}" -e "$RAILS_ENV" &
+PUMA_PID=$!
+
+# Forward signals to both processes
+cleanup() {
+  echo "-----> Shutting down {{ app_name }}..."
+  kill "$PUMA_PID" "$SQ_PID" 2>/dev/null || true
+  wait "$PUMA_PID" "$SQ_PID" 2>/dev/null || true
+  exit 0
+}
+trap cleanup SIGTERM SIGINT
+
+# Wait for either process to exit — if one dies, stop everything
+wait -n "$SQ_PID" "$PUMA_PID" 2>/dev/null || true
+EXIT_CODE=$?
+echo "-----> Process exited with code $EXIT_CODE, shutting down..."
+cleanup

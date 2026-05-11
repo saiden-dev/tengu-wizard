@@ -1,0 +1,28 @@
+# {{ app_name }}
+
+Rails 8 application — Tengu PaaS archetype.
+
+Live: [{{ app_domain }}](https://{{ app_domain }})
+
+## Quick start
+
+```bash
+bin/setup        # install gems, prepare DB, start dev server
+bin/dev          # tailwind + rails server (after setup)
+```
+
+## Deploy
+
+```bash
+git push tengu main
+```
+
+See `CLAUDE.md` for full deployment notes and Tengu-specifics.
+
+## Stack
+
+Rails 8 · SQLite · Tailwind · Importmap · Solid Queue · Solid Cache
+
+## License
+
+{{ author_email }}

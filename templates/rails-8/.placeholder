@@ -1,0 +1,2 @@
+Placeholder so include_dir! has something to embed before the parallel agent
+writes real templates. Safe to delete once templates/rails-8/*.tera exist.

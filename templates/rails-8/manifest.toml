@@ -1,0 +1,84 @@
+# Tengu Rails 8 overlay manifest
+#
+# Describes the files this archetype layers on top of stock
+# `rails new <name> --database=sqlite3 --css=tailwind --javascript=importmap`.
+# The wizard renders each `.tera` file with the substitution variables below
+# and writes it to the corresponding path in the new Rails app, then runs
+# the post-install hooks.
+
+[archetype]
+name = "rails-8"
+description = "Rails 8 app deployable to Tengu PaaS (SQLite on xfs addon, Solid Queue, Puma on port 5000)"
+base_command = "rails new {{ app_name }} --database=sqlite3 --css=tailwind --javascript=importmap"
+ruby_version = ">= 3.3"
+
+[variables]
+app_name = { required = true, description = "App name (also used for the tengu git repo path)" }
+app_domain = { required = true, description = "Primary domain — set in app.yml and referenced from CLAUDE.md" }
+primary_color = { required = false, default = "#FF6B00", description = "Brand accent color" }
+author_email = { required = true, description = "Author / contact email" }
+
+# Files written ON TOP of the stock `rails new` output.
+# `mode` is the chmod applied after rendering (octal string).
+[[files]]
+template = "app.yml.tera"
+target = "app.yml"
+overwrite = true
+
+[[files]]
+template = "bin/start.tera"
+target = "bin/start"
+mode = "0755"
+overwrite = true
+
+[[files]]
+template = "config/database.yml.tera"
+target = "config/database.yml"
+overwrite = true
+
+[[files]]
+template = "CLAUDE.md.tera"
+target = "CLAUDE.md"
+overwrite = true
+
+[[files]]
+template = "README.md.tera"
+target = "README.md"
+overwrite = true
+
+# Run after files are written, inside the new Rails app dir.
+# These are advisory — the wizard should be able to skip them with --no-hooks.
+[[post_install]]
+name = "git_init_commit"
+description = "Commit the stock rails app + overlay as the first commit"
+cmd = "git add -A && git commit -m 'Initial commit ({{ app_name }} from rails-8 Tengu archetype)'"
+
+[[post_install]]
+name = "add_tengu_remote"
+description = "Wire up the Tengu git remote so `git push tengu main` works"
+cmd = "git remote add tengu ssh://j/var/lib/tengu/repos/{{ app_name }}.git"
+
+[[post_install]]
+name = "create_tengu_repo"
+description = "Create the bare repo on the Tengu host (must be run on the box that owns the tengu user)"
+cmd = "ssh j 'sudo -u tengu git init --bare /var/lib/tengu/repos/{{ app_name }}.git'"
+optional = true
+
+# Env vars the wizard should prompt to set on the Tengu host via `tengu env set`.
+# `generate = "rails_secret"` tells the wizard to run `bin/rails secret`.
+[[env]]
+key = "SECRET_KEY_BASE"
+generate = "rails_secret"
+required = true
+
+[[env]]
+key = "RAILS_MASTER_KEY"
+source = "config/master.key"
+required = true
+description = "Read from config/master.key in the freshly generated app"
+
+# Tengu addons that must be enabled for this archetype to work.
+[[addons]]
+name = "xfs"
+required = true
+description = "Persistent volume mounted at /data/storage — SQLite databases live here"

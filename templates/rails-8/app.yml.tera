@@ -1,0 +1,8 @@
+runtime: ruby
+cmd: ./bin/start
+build_cmd: bundle config set --local deployment true && bundle config set --local without 'development test' && bundle install --jobs 4
+port: 5000
+addons:
+  - xfs
+domains:
+  - {{ app_domain }}

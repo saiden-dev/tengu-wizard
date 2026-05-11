@@ -1,0 +1,73 @@
+# CLAUDE.md
+
+## Overview
+
+{{ app_name }} — Rails 8 app deployed to Tengu PaaS.
+
+**Domain**: {{ app_domain }}
+**Live**: https://{{ app_domain }}
+
+## Stack
+
+- **Framework**: Rails 8 (Hotwire/Turbo/Stimulus)
+- **Database**: SQLite at `/data/storage/` (persistent via Tengu `xfs` addon)
+- **CSS**: Tailwind
+- **JavaScript**: Importmap
+- **Background Jobs**: Solid Queue
+- **Cache**: Solid Cache
+- **Cable**: Solid Cable
+- **Ruby**: see `.ruby-version`
+
+## Commands
+
+```bash
+# Development
+bin/dev                          # tailwind watcher + rails server
+bin/rails server                 # rails only
+bin/rails console
+bin/rails db:migrate
+bin/rails db:prepare
+
+# Tests
+bundle exec rspec                # if RSpec is in Gemfile
+bin/rails test                   # Minitest (stock)
+
+# Deploy
+git push tengu main
+```
+
+## Deployment (Tengu PaaS)
+
+This app is deployed via Tengu — `git push tengu main`. Configuration in `app.yml`.
+
+- **Remote**: `ssh://j/var/lib/tengu/repos/{{ app_name }}.git` (default branch: `main`)
+- **Entry point**: `bin/start` — `db:prepare` → Solid Queue worker → Puma on port 5000
+- **Persistent storage**: `/data/storage/` via the `xfs` addon (do NOT use `storage/` in prod — it's ephemeral)
+- **Domain**: `{{ app_domain }}` (configured in `app.yml`, served via Cloudflare tunnel on the Tengu host)
+
+### Add the tengu remote (one-time)
+
+```bash
+git remote add tengu ssh://j/var/lib/tengu/repos/{{ app_name }}.git
+```
+
+### Required environment variables
+
+Set on the Tengu host (typically via `tengu env set {{ app_name }} KEY=value`):
+
+- `SECRET_KEY_BASE` — generate with `bin/rails secret`
+- `RAILS_MASTER_KEY` — contents of `config/master.key` (do NOT commit)
+
+Add app-specific keys as you go (Stripe, OAuth providers, etc.).
+
+## Branding
+
+- **Primary color**: `{{ primary_color }}`
+- **Author**: {{ author_email }}
+
+## Known Tengu Quirks
+
+- The Dockerfile is stock `rails new` output — Tengu builds it via `build_cmd` in `app.yml` instead.
+- `db:prepare` runs on every boot from `bin/start` — safe because it's idempotent.
+- SQLite + Solid Queue on the same volume; do not provision multiple replicas without rethinking storage.
+- "Permission denied (os error 13)" on Caddy reload during deploy is non-critical noise.
