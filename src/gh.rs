@@ -176,8 +176,23 @@ pub async fn create_label(
     Ok(())
 }
 
-/// Create a single issue. Returns the issue's HTML URL.
-pub async fn create_issue(gh: &GhCtx, repo: &str, issue: &StarterIssue) -> Result<String> {
+/// A created issue's identifying handles — URL for humans, node_id for GraphQL.
+#[derive(Debug, Clone)]
+pub struct CreatedIssue {
+    /// Issue's HTML URL.
+    pub url: String,
+    /// GraphQL node ID (needed to add the issue to a Project V2).
+    pub node_id: String,
+    /// Issue number within the repo.
+    pub number: u64,
+}
+
+/// Create a single issue. Returns URL + node_id + issue number.
+///
+/// First runs `gh issue create` (which only echoes the URL), then queries
+/// the freshly-created issue via the REST API to get the node_id needed
+/// for Project V2 linkage.
+pub async fn create_issue(gh: &GhCtx, repo: &str, issue: &StarterIssue) -> Result<CreatedIssue> {
     let labels = issue.labels.join(",");
     let url = gh
         .run(
@@ -196,7 +211,134 @@ pub async fn create_issue(gh: &GhCtx, repo: &str, issue: &StarterIssue) -> Resul
             None,
         )
         .await?;
-    Ok(url)
+    let number = parse_issue_number(&url)
+        .with_context(|| format!("can't parse issue number from URL: {url}"))?;
+    let detail = gh
+        .run(
+            &[
+                "api",
+                &format!("repos/{repo}/issues/{number}"),
+                "--jq",
+                ".node_id",
+            ],
+            None,
+        )
+        .await?;
+    Ok(CreatedIssue {
+        url,
+        node_id: detail.trim().to_string(),
+        number,
+    })
+}
+
+/// Parse the issue number from a GitHub issue URL.
+fn parse_issue_number(url: &str) -> Option<u64> {
+    url.rsplit('/').next().and_then(|n| n.parse().ok())
+}
+
+/// Look up the GraphQL node ID for an org or user login.
+///
+/// Tries `organization(login:)` first, falls back to `user(login:)` so the
+/// caller doesn't need to know which it is.
+pub async fn lookup_owner_node_id(gh: &GhCtx, login: &str) -> Result<String> {
+    // Try org first.
+    let q_org = format!(r#"{{organization(login: "{login}") {{ id }}}}"#);
+    if let Ok(out) = gh
+        .run(&["api", "graphql", "-f", &format!("query={q_org}"), "--jq", ".data.organization.id"], None)
+        .await
+    {
+        let trimmed = out.trim();
+        if !trimmed.is_empty() && trimmed != "null" {
+            return Ok(trimmed.to_string());
+        }
+    }
+    // Fall back to user.
+    let q_user = format!(r#"{{user(login: "{login}") {{ id }}}}"#);
+    let out = gh
+        .run(&["api", "graphql", "-f", &format!("query={q_user}"), "--jq", ".data.user.id"], None)
+        .await?;
+    let trimmed = out.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        bail!("no organization or user found with login {login}");
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Created project handle.
+#[derive(Debug, Clone)]
+pub struct CreatedProject {
+    /// GraphQL node ID (used for downstream addProjectV2ItemById calls).
+    pub id: String,
+    /// Project number (used in the URL).
+    pub number: u64,
+    /// HTML URL.
+    pub url: String,
+}
+
+/// Create a new Project V2 board for the given owner.
+///
+/// GitHub auto-populates default fields (Title, Status, Assignees, Labels,
+/// etc.) so the board is usable without further configuration.
+pub async fn create_project_v2(
+    gh: &GhCtx,
+    owner_node_id: &str,
+    title: &str,
+) -> Result<CreatedProject> {
+    let mutation = format!(
+        r#"mutation {{
+            createProjectV2(input: {{ ownerId: "{owner_node_id}", title: "{title}" }}) {{
+                projectV2 {{ id number url }}
+            }}
+        }}"#
+    );
+    let out = gh
+        .run(
+            &[
+                "api",
+                "graphql",
+                "-f",
+                &format!("query={mutation}"),
+                "--jq",
+                ".data.createProjectV2.projectV2",
+            ],
+            None,
+        )
+        .await?;
+    let v: serde_json::Value = serde_json::from_str(&out)
+        .context("parsing createProjectV2 response")?;
+    let id = v["id"]
+        .as_str()
+        .context("missing id on createProjectV2")?
+        .to_string();
+    let number = v["number"]
+        .as_u64()
+        .context("missing number on createProjectV2")?;
+    let url = v["url"]
+        .as_str()
+        .context("missing url on createProjectV2")?
+        .to_string();
+    Ok(CreatedProject { id, number, url })
+}
+
+/// Add an issue (or PR) to a Project V2 board.
+pub async fn add_issue_to_project(
+    gh: &GhCtx,
+    project_id: &str,
+    issue_node_id: &str,
+) -> Result<()> {
+    let mutation = format!(
+        r#"mutation {{
+            addProjectV2ItemById(input: {{ projectId: "{project_id}", contentId: "{issue_node_id}" }}) {{
+                item {{ id }}
+            }}
+        }}"#
+    );
+    gh.run(
+        &["api", "graphql", "-f", &format!("query={mutation}")],
+        None,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Add a `tengu` git remote pointing at `<host><name>.git`.

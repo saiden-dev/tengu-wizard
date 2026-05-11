@@ -422,23 +422,77 @@ async fn execute_github(
     pb.set_message("opening starter issues...");
     pb.enable_steady_tick(std::time::Duration::from_millis(80));
     let issues = archetype.starter_issues();
-    let mut issue_urls = Vec::with_capacity(issues.len());
+    let mut created_issues = Vec::with_capacity(issues.len());
     for issue in &issues {
-        let url = gh::create_issue(&gh_ctx, &repo, issue)
+        let created = gh::create_issue(&gh_ctx, &repo, issue)
             .await
             .with_context(|| format!("creating issue: {}", issue.title))?;
-        issue_urls.push((issue.title.clone(), url));
+        created_issues.push((issue.title.clone(), created));
     }
     pb.finish_with_message(
-        style(format!("{} issues opened", issue_urls.len()))
+        style(format!("{} issues opened", created_issues.len()))
             .green()
             .to_string(),
     );
 
     // Echo issue list.
-    for (title, url) in &issue_urls {
-        println!("  {} {} {}", style("•").dim(), style(title).cyan(), style(url).dim());
+    for (title, ci) in &created_issues {
+        println!("  {} {} {}", style("•").dim(), style(title).cyan(), style(&ci.url).dim());
     }
+
+    // 5f — Project V2 board: lookup owner node id, create project, attach issues.
+    //      This is what makes the new repo SWARM-pollable.
+    let pb = ProgressBar::new_spinner();
+    pb.set_style(spinner_style.clone());
+    pb.set_message("resolving owner GraphQL node id...");
+    pb.enable_steady_tick(std::time::Duration::from_millis(80));
+    let owner_node_id = gh::lookup_owner_node_id(&gh_ctx, &ctx.gh_owner)
+        .await
+        .with_context(|| format!("resolving node id for {}", ctx.gh_owner))?;
+    pb.finish_with_message(style("owner resolved").green().to_string());
+
+    let pb = ProgressBar::new_spinner();
+    pb.set_style(spinner_style.clone());
+    pb.set_message("creating Project V2 board...");
+    pb.enable_steady_tick(std::time::Duration::from_millis(80));
+    let project_title = format!("{} — bootstrap", ctx.name);
+    let project = gh::create_project_v2(&gh_ctx, &owner_node_id, &project_title)
+        .await
+        .context("creating Project V2 board")?;
+    pb.finish_with_message(
+        style(format!("project #{} created: {}", project.number, project.url))
+            .green()
+            .to_string(),
+    );
+
+    let pb = ProgressBar::new_spinner();
+    pb.set_style(spinner_style.clone());
+    pb.set_message("adding issues to project board...");
+    pb.enable_steady_tick(std::time::Duration::from_millis(80));
+    for (title, ci) in &created_issues {
+        gh::add_issue_to_project(&gh_ctx, &project.id, &ci.node_id)
+            .await
+            .with_context(|| format!("adding issue '{title}' to project"))?;
+    }
+    pb.finish_with_message(
+        style(format!("{} issues attached to project", created_issues.len()))
+            .green()
+            .to_string(),
+    );
+
+    // Echo the project URL prominently — this is the SWARM polling target.
+    println!();
+    println!(
+        "  {} {} {}",
+        style("project board").bold(),
+        style("→").dim(),
+        style(&project.url).cyan().underlined()
+    );
+    println!(
+        "  {} (SWARM polls this board; project_id = {})",
+        style("ready for SWARM pickup").dim(),
+        style(&project.id).dim()
+    );
 
     Ok(())
 }
@@ -481,5 +535,11 @@ fn print_next_steps(ctx: &WizardCtx) {
         "  {} Assign the `flux-pickup` issue to kick the worker loop.",
         style("→").cyan()
     );
+    if ctx.gh_enabled {
+        println!(
+            "  {} Move the first issue's Status to 'Ready' on the project board to trigger SWARM.",
+            style("→").cyan()
+        );
+    }
     println!();
 }
