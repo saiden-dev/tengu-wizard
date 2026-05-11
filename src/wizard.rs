@@ -17,7 +17,7 @@ use crate::prereq::check_all;
 
 const COLORS: &[&str] = &["blue", "green", "red", "orange"];
 const DEFAULT_TENGU_HOST: &str = "tengu@tengu.host:";
-const DEFAULT_GH_OWNER: &str = "aladac";
+const DEFAULT_GH_OWNER: &str = "saiden-dev";
 const INITIAL_COMMIT_MSG: &str = "Initial commit (tengu-wizard bootstrap)";
 
 /// Options forwarded from the CLI to the wizard entry point. Any `None` /

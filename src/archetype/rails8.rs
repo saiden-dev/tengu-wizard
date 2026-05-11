@@ -96,10 +96,29 @@ impl Archetype for Rails8 {
 
 fn build_tera_ctx(ctx: &WizardCtx) -> tera::Context {
     let mut t = tera::Context::new();
-    t.insert("name", &ctx.name);
+    // Variables the rails-8 overlay templates expect (per manifest.toml).
+    t.insert("app_name", &ctx.name);
+    t.insert("app_domain", &format!("{}.tengu.host", ctx.name));
     t.insert("primary_color", &ctx.primary_color);
     t.insert("tengu_host", &ctx.tengu_host);
+    t.insert("author_email", &git_author_email().unwrap_or_else(|| "you@example.com".into()));
+    // Legacy alias — earlier templates used `name`.
+    t.insert("name", &ctx.name);
     t
+}
+
+/// Best-effort lookup of the local git author email. Returns `None` if git
+/// isn't installed or has no `user.email` configured.
+fn git_author_email() -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(["config", "--get", "user.email"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let email = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    if email.is_empty() { None } else { Some(email) }
 }
 
 /// Walk an embedded [`Dir`] and render every entry into `out_root`.
