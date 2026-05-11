@@ -22,6 +22,8 @@ async fn main() -> Result<()> {
             gh_private,
             no_gh,
             yes,
+            ai,
+            no_ai,
         } => {
             wizard::run_new(wizard::NewOpts {
                 name,
@@ -32,6 +34,8 @@ async fn main() -> Result<()> {
                 gh_private,
                 no_gh,
                 yes,
+                ai,
+                no_ai,
             })
             .await
         }

@@ -14,6 +14,7 @@ use crate::archetype::{Archetype, WizardCtx, registry};
 use crate::cli::validate_name;
 use crate::gh::{self, GhCtx};
 use crate::prereq::check_all;
+use crate::qa::{self, Recommendations};
 
 const COLORS: &[&str] = &["blue", "green", "red", "orange"];
 const DEFAULT_TENGU_HOST: &str = "tengu@tengu.host:";
@@ -33,16 +34,41 @@ pub struct NewOpts {
     pub gh_private: bool,
     pub no_gh: bool,
     pub yes: bool,
+    /// Force-enable Loremaster Q&A (no interactive opt-in prompt).
+    pub ai: bool,
+    /// Force-disable Loremaster Q&A even if available.
+    pub no_ai: bool,
 }
 
 /// Top-level entry for `tengu-wizard new`.
+#[allow(clippy::too_many_lines)]
 pub async fn run_new(opts: NewOpts) -> Result<()> {
     let theme = ColorfulTheme::default();
     print_banner();
 
-    // 1. Pick archetype (single-entry for v1; still gives extensibility).
+    // 0. Loremaster opt-in. If --ai is set: always run. If --no-ai: skip silently.
+    //    Else: ask interactively if `claude` is available.
+    let recs: Option<Recommendations> = if opts.no_ai {
+        None
+    } else if opts.ai || (qa::loremaster_available() && opts.name.is_none()
+        && Confirm::with_theme(&theme)
+            .with_prompt("Want BT to AI-recommend the setup from a one-line description?")
+            .default(true)
+            .interact()?)
+    {
+        ask_loremaster_round(&theme).await.ok()
+    } else {
+        None
+    };
+
+    if let Some(r) = &recs {
+        print_recommendations(r);
+    }
+
+    // 1. Pick archetype.
     let archetypes = registry();
-    let idx = if let Some(slug) = opts.archetype.as_deref() {
+    let preset_archetype = opts.archetype.as_deref().or_else(|| recs.as_ref().map(|r| r.archetype.as_str()));
+    let idx = if let Some(slug) = preset_archetype {
         archetypes
             .iter()
             .position(|a| a.name() == slug)
@@ -68,18 +94,48 @@ pub async fn run_new(opts: NewOpts) -> Result<()> {
     };
     let archetype = &archetypes[idx];
 
-    // 2. App name (validated).
-    let name = prompt_name(&theme, opts.name)?;
+    // 2. App name (Loremaster recommendation can pre-fill).
+    let name = match (opts.name.clone(), recs.as_ref().map(|r| r.name.clone())) {
+        (Some(n), _) => {
+            validate_name(&n).map_err(anyhow::Error::msg)?;
+            n
+        }
+        (None, Some(rec_name)) => {
+            // Pre-fill but let Pilot edit.
+            Input::with_theme(&theme)
+                .with_prompt("App name (kebab-case)")
+                .default(rec_name)
+                .validate_with(|input: &String| validate_name(input))
+                .interact_text()?
+        }
+        (None, None) => prompt_name(&theme, None)?,
+    };
 
-    // 3. Primary color.
-    let primary_color = if let Some(c) = opts.primary_color {
+    // 3. Primary color. Loremaster recommendation seeds default.
+    let preset_color = opts
+        .primary_color
+        .clone()
+        .or_else(|| recs.as_ref().map(|r| r.primary_color.clone()));
+    let primary_color = if let Some(c) = preset_color {
         if !COLORS.contains(&c.as_str()) {
             bail!(
                 "unknown primary color: {c}. Allowed: {}",
                 COLORS.join(", ")
             );
         }
-        c
+        // If we came from --primary-color flag, accept silently.
+        // If we came from Loremaster, let Pilot confirm/swap.
+        if opts.primary_color.is_some() {
+            c
+        } else {
+            let default_idx = COLORS.iter().position(|x| **x == c).unwrap_or(0);
+            let color_idx = Select::with_theme(&theme)
+                .with_prompt("Primary color?")
+                .items(COLORS)
+                .default(default_idx)
+                .interact()?;
+            COLORS[color_idx].to_string()
+        }
     } else {
         let color_idx = Select::with_theme(&theme)
             .with_prompt("Primary color?")
@@ -185,6 +241,37 @@ fn prompt_name(theme: &ColorfulTheme, preset: Option<String>) -> Result<String> 
         .validate_with(|input: &String| validate_name(input))
         .interact_text()?;
     Ok(name)
+}
+
+/// Ask Pilot for a free-text description, run Loremaster, return recs.
+async fn ask_loremaster_round(theme: &ColorfulTheme) -> Result<Recommendations> {
+    println!();
+    println!("{}", style("Loremaster — BT-driven Q&A").bold().underlined());
+    println!("{}", style("Describe your app in one paragraph. What does it do? Who uses it? What feeling should it have?").dim());
+    let description: String = Input::with_theme(theme)
+        .with_prompt("App description")
+        .interact_text()?;
+    if description.trim().is_empty() {
+        bail!("empty description — skipping Loremaster");
+    }
+    println!("{}", style("  thinking…").dim());
+    let recs = qa::ask_loremaster(&description, COLORS).await?;
+    Ok(recs)
+}
+
+/// Print Loremaster's recommendation banner.
+fn print_recommendations(r: &Recommendations) {
+    println!();
+    println!("{}", style("Loremaster recommendation").bold().underlined());
+    println!("  {}: {}", style("archetype").dim(), style(&r.archetype).cyan());
+    println!("  {}: {}", style("name").dim(), style(&r.name).cyan());
+    println!("  {}: {}", style("color").dim(), style(&r.primary_color).cyan());
+    println!("  {}: {}", style("style").dim(), style(&r.style_notes).cyan());
+    println!();
+    println!("  {} {}", style("why:").dim(), style(&r.rationale).italic());
+    println!();
+    println!("  {}", style("You can override any of these in the next prompts.").dim());
+    println!();
 }
 
 fn print_banner() {

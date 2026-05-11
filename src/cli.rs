@@ -45,6 +45,12 @@ pub enum Command {
         /// Skip the final "Proceed?" confirmation prompt.
         #[arg(long, short = 'y')]
         yes: bool,
+        /// Enable Loremaster AI-assist (claude --print --json-schema). Default: ask interactively.
+        #[arg(long)]
+        ai: bool,
+        /// Skip Loremaster AI-assist even if claude is available.
+        #[arg(long)]
+        no_ai: bool,
     },
     /// List available archetypes.
     Archetypes,
